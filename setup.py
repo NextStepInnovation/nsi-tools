@@ -40,6 +40,7 @@ setup(
 
     install_requires=[
         'bs4',
+        'bloodhound-networkx',
         'chardet',
         'click',
         'colorama',

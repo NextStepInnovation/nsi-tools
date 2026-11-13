@@ -20,11 +20,12 @@ from scapy.layers.llmnr import LLMNRQuery, LLMNRResponse
 import dpkt
 
 from .. import logging
-from ..toolz import (
-    pipe, vmap, map, filter, memoize, curry, to_bytes, is_str, merge,
-    ensure_paths, dissoc, valfilter, to_str, split, do, is_seq, is_dict,
-    to_dt, concatv,
-)
+# from ..toolz import (
+#     pipe, vmap, map, filter, memoize, curry, to_bytes, is_str, merge,
+#     ensure_paths, dissoc, valfilter, to_str, split, do, is_seq, is_dict,
+#     to_dt, concatv, cmerge,
+# )
+from ..toolz import *
 from ..types import Ip, IpList
 
 log = logging.new_log(__name__)
@@ -116,8 +117,11 @@ class MnrData:
             lambda d: cls(**d),
         )
 
-    def to_json(self):
-        return asdict(self)
+    def to_json(self, pack: bool = False):
+        return asdict(self, dict_factory=(
+            (lambda kv: {k: v for k, v in kv if v is not None}) if pack
+            else dict
+        ))
 
 @dataclass
 class EtherFields(MnrData):
@@ -226,6 +230,8 @@ def decode_netbios_name(name: str|bytes) -> T.Tuple[str, str]:
 @dataclass
 class MnrRecord(MnrData):
     name: str
+    mnr_type: str
+    rec_type: str
     rrname: str
     target: str
     nextname: str
@@ -307,7 +313,7 @@ class MnrRecord(MnrData):
         return fields
 
     @classmethod
-    def from_record(cls: 'MnrRecord', 
+    def from_record(cls: 'MnrRecord', mnr_type: str, rec_type: str,
                     record: (DNSQR | DNSRR | DNSRRSRV | DNSRRNSEC | 
                              NBNSQueryRequest | NBNSQueryResponse | 
                              LLMNRQuery | LLMNRResponse | 
@@ -326,6 +332,8 @@ class MnrRecord(MnrData):
             dict,
             lambda d: merge(d, {
                 'name': get_name(d),
+                'mnr_type': mnr_type,
+                'rec_type': rec_type,
                 'type_str': rrtype_to_str[type_key(d)] if type_key(d) is not None else None,
             } if get_name(d) is not None else {}),
         ))
@@ -411,6 +419,14 @@ class MnrFields(MnrData):
     nameserver: T.Sequence[MnrRecord]
     additional: T.Sequence[MnrRecord]
 
+    @property
+    def records(self):
+        return pipe(
+            [self.questions, self.answers, self.nameserver, self.additional],
+            concat,
+            tuple,
+        )
+
     @classmethod
     def from_json(cls: 'MnrFields', json_fields: dict):
         return cls(**pipe(
@@ -428,6 +444,7 @@ class MnrFields(MnrData):
 
     @classmethod
     def from_frame(cls, frame: Ether):
+        mnr_type = get_mnr_type(frame)
         if NBNSHeader in frame:
             nbns: NBNSHeader = frame[NBNSHeader]
             fields = nbns.fields
@@ -469,11 +486,23 @@ class MnrFields(MnrData):
                 map(lambda f: (f, fields.get(f))),
                 dict,
                 lambda d: merge(d, {
-                    'type': get_mnr_type(frame),
-                    'questions': [MnrRecord.from_record(r) for r in fields.get('qd', [])],
-                    'answers': [MnrRecord.from_record(r) for r in fields.get('an', [])],
-                    'nameserver': [MnrRecord.from_record(r) for r in fields.get('ns', [])],
-                    'additional': [MnrRecord.from_record(r) for r in fields.get('ar', [])],
+                    'type': mnr_type,
+                    'questions': [
+                        MnrRecord.from_record(mnr_type, 'question', r) 
+                        for r in fields.get('qd', [])
+                    ],
+                    'answers': [
+                        MnrRecord.from_record(mnr_type, 'answer', r) 
+                        for r in fields.get('an', [])
+                    ],
+                    'nameserver': [
+                        MnrRecord.from_record(mnr_type, 'nameserver', r) 
+                        for r in fields.get('ns', [])
+                    ],
+                    'additional': [
+                        MnrRecord.from_record(mnr_type, 'additional', r) 
+                        for r in fields.get('ar', [])
+                    ],
                 }),
             ))
         except:
@@ -497,12 +526,12 @@ class Message(MnrData):
     ip: IPv4Fields | IPv6Fields
     mnr: MnrFields
 
-    def to_json(self):
+    def to_json(self, pack: bool = False):
         return {
             'ts': self.ts,
-            'ether': self.ether.to_json(),
-            'ip': self.ip.to_json(),
-            'mnr': self.mnr.to_json(),
+            'ether': self.ether.to_json(pack=pack),
+            'ip': self.ip.to_json(pack=pack),
+            'mnr': self.mnr.to_json(pack=pack),
         }
 
     @classmethod
@@ -530,7 +559,7 @@ class Message(MnrData):
     @classmethod
     def from_frame(cls, frame: Ether) -> 'Message':
         dt = datetime.fromtimestamp(
-            int(frame.time), dateutil.tz.tzutc(),
+            float(frame.time), dateutil.tz.tzutc(),
         )
         ts = str(dt)
         return cls(**pipe(
@@ -543,3 +572,25 @@ class Message(MnrData):
             },
         ))
 
+    def to_events(self):
+        for rec in concat([self.mnr.answers, self.mnr.questions, self.mnr.nameserver,
+                           self.mnr.additional]):
+            yield merge(
+                {'ts': self.ts},
+                {'_timestamp': int(self.dt.timestamp() * 1_000_000)},
+                pipe(
+                    rec.to_json(pack=True), 
+                    lambda rec: dissoc(merge(rec, {
+                        'rdata': rec['rdata_dict'],
+                    } if 'rdata_dict' in rec else {}), 'rdata_dict'),
+                    keymap(lambda k: f'mnr.mnr.{k}'),
+                ),
+                pipe(
+                    self.ip.to_json(pack=True),
+                    keymap(lambda k: f'mnr.ip.{k}'),
+                ),
+                pipe(
+                    self.ether.to_json(pack=True),
+                    keymap(lambda k: f'mnr.ether.{k}')
+                ),
+            )

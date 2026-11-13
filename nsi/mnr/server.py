@@ -1,9 +1,12 @@
 import typing as T
 from pathlib import Path
 import json
+import time
 
 from scapy.layers.l2 import Ether
 from scapy.sendrecv import sniff
+from scapy.config import conf
+conf.debug_dissector = 2
 
 import zmq
 
@@ -26,14 +29,14 @@ display_type = lambda m: {
 def handle_frame(socket: zmq.Socket, frame: Ether):
     message = Message.from_frame(frame)
     json_dict = message.to_json()
-    socket.send_string(f'mnr-{message.mnr.type}', flags=zmq.SNDMORE)
     try:
         json.dumps(json_dict)
     except:
         log.exception(pformat(json_dict))
         return
+    socket.send_string(f'mnr-{message.mnr.type}', flags=zmq.SNDMORE)
     socket.send_json(json_dict)
-    log.debug(f'Message sent: {display_type(message)}')
+    log.info(f'Message sent: {display_type(message)}')
 
 def serve_mnr_listener():
     pub_socket = context.socket(zmq.PUB)
@@ -52,7 +55,14 @@ def _mnr_generator(prefix: str|bytes) -> T.Generator[Message]:
             )
             sub_socket.setsockopt(zmq.SUBSCRIBE, to_bytes(prefix))
             while True:
-                mnr_type, mnr_data = sub_socket.recv_string(), sub_socket.recv_json()
+                try:
+                    # time.sleep(1)
+                    mnr_type, mnr_data = sub_socket.recv_string(), sub_socket.recv_json()
+                except json.JSONDecodeError:
+                    log.exception(
+                        f'Failure parsing {mnr_type} message'
+                    )
+                    continue
                 try:
                     yield pipe(
                         mnr_data,
