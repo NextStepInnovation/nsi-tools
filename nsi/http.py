@@ -3,6 +3,7 @@
 '''
 import re
 import urllib
+import typing as T
 from typing import Iterable, Callable
 from collections import namedtuple
 
@@ -210,7 +211,7 @@ def get_ssl_port(ssl, no_ssl, port):
 
 @curry
 def dirb(host: str, port: int, ssl: bool, *, timeout=DIRB_TIMEOUT,
-         path: str = None,
+         path: str = None, wordlists: T.Sequence[str],
          getoutput=getoutput, dry_run=False):
     if not host.startswith('http'):
         proto = f'http{"s" if ssl else ""}'
@@ -221,8 +222,14 @@ def dirb(host: str, port: int, ssl: bool, *, timeout=DIRB_TIMEOUT,
     if port not in {80, 443}:
         url = f'{url}:{port}'
 
+    wordlists_str = pipe(
+        tuple(wordlists),
+        map(lambda p: f'"{p}"'),
+        ','.join,
+    ) if wordlists else ''
+
     agent = data.random_user_agent()
-    command = f'dirb {url} -S -a "{agent}"'
+    command = f'dirb {url} -S -a "{agent}" {wordlists_str}'
 
     log.info(f'[dirb] command: {command}')
     if dry_run:

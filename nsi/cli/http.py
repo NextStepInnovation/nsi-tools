@@ -177,8 +177,11 @@ def run_and_output(output_raw_f: T.Callable[[str], Path],
     Timeout for individual dirb processess in seconds
     ''',
 )
+@click.option(
+    '-w', '--wordlist-path', multiple=True,
+)
 def dirb_ips(input_path, url, target, port, path, no_ssl, ssl, ssh_user, ssh_host,
-             force, randomize, dry_run, loglevel, output_dir, timeout, ):
+             force, randomize, dry_run, loglevel, output_dir, timeout, wordlist_path):
     '''Use dirb to enumerate webservers at various IP addressses.
 
     Provide either (-i/--input-path) as file with list of IP
@@ -223,6 +226,7 @@ def dirb_ips(input_path, url, target, port, path, no_ssl, ssl, ssh_user, ssh_hos
 
     command_f = lambda ip, port, ssl, dry_run: http.dirb(
         ip, port=port, ssl=ssl, timeout=timeout, dry_run=dry_run, path=path,
+        wordlists=wordlist_path,
     )
 
     run_f = vcall(run_and_output(
