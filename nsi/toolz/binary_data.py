@@ -55,6 +55,29 @@ def is_gzip(content: bytes):
 
 @curry
 def strings(path: T.Union[Path, bytes], min=4):
+    """Yields printable ASCII-like substrings of length >= ``min`` from a file.
+
+    Reads ``path`` in text mode (ignoring decoding errors) and yields maximal
+    contiguous runs of characters in ``string.printable`` having length at
+    least ``min``.
+
+    Args:
+        path: File path (``str`` or ``Path``) to scan. (Passing ``bytes`` is
+            accepted by the annotation but currently raises ``TypeError`` when
+            iterating bytes integers against ``string.printable``.)
+        min: Minimum length of extracted printable strings. Defaults to 4.
+
+    Yields:
+        Printable strings of length ``>= min`` found in the file.
+
+    Examples:
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as temp:
+        ...     p = Path(temp) / 'blob.bin'
+        ...     _ = p.write_bytes(b'\\x00\\x01hello\\x00ab\\x00world')
+        ...     list(strings(p, min=4))
+        ['hello', 'world']
+    """
     def strings_iter(fp: T.IO):
         result = ""
         for c in fp.read():
@@ -82,6 +105,27 @@ def get_string_content(path: Path, min=4):
 
 @ensure_paths
 def detect_encoding(path: Path):
+    """Detects character encoding metadata for the leading chunk of ``path``.
+
+    Reads the first 1024 bytes via ``get_starting_chunk`` and passes them to
+    ``charset_normalizer.detect``.
+
+    Args:
+        path: Target file path (normalized via ``ensure_paths``).
+
+    Returns:
+        Dictionary returned by ``charset_normalizer.detect`` containing keys
+        such as ``'encoding'``, ``'language'``, and ``'confidence'``.
+
+    Examples:
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as temp:
+        ...     p = Path(temp) / 'hello.txt'
+        ...     _ = p.write_text('hello world', encoding='utf-8')
+        ...     res = detect_encoding(p)
+        ...     res['encoding'] in {'ascii', 'utf_8', 'utf-8'}
+        True
+    """
     return pipe(
         path,
         get_starting_chunk,
@@ -90,18 +134,27 @@ def detect_encoding(path: Path):
 
 @curry
 def is_binary_string(bytes_to_check, *, null_ratio=NULL_RATIO):
-    """
-    Uses a simplified version of the Perl detection algorithm,
-    based roughly on Eli Bendersky's translation to Python:
-    http://eli.thegreenplace.net/2011/10/19/perls-guess-if-file-is-text-or-binary-implemented-in-python/
+    """Heuristically determines whether ``bytes_to_check`` is binary data.
 
-    This is biased slightly more in favour of deeming files as text
-    files than the Perl algorithm, since all ASCII compatible character
-    sets are accepted as text, not just utf-8.
+    Uses printable/control character ratios, gzip detection, ``chardet``
+    encoding checks, and presence of ``0x00`` / ``0xff`` bytes to distinguish
+    binary payloads from text.
 
-    :param bytes: A chunk of bytes to check.
-    :param null_ratio: Percentage of \x00/\xff that is acceptable
-    :returns: True if appears to be a binary, otherwise False.
+    Args:
+        bytes_to_check: Byte sequence to inspect. Empty ``bytes`` is treated as
+            text (returns ``False``).
+        null_ratio: Unused keyword parameter retained for threshold
+            compatibility. Defaults to ``NULL_RATIO``.
+
+    Returns:
+        ``True`` if ``bytes_to_check`` appears to be binary data, otherwise
+        ``False``.
+
+    Examples:
+        >>> is_binary_string(b'plain text\\n')
+        False
+        >>> is_binary_string(b'\\x00\\x01\\x02\\x03' * 5)
+        True
     """
 
     # Empty files are considered text files
@@ -199,9 +252,29 @@ def is_binary_string(bytes_to_check, *, null_ratio=NULL_RATIO):
 
 @curry
 def is_binary(filename, *, null_ratio=NULL_RATIO):
-    """
-    :param filename: File to check.
-    :returns: True if it's a binary file, otherwise False.
+    """Checks whether the file at ``filename`` appears to be binary.
+
+    Reads the first 1024 bytes with ``get_starting_chunk`` and evaluates them
+    with ``is_binary_string``.
+
+    Args:
+        filename: File path (``str`` or ``Path``) to inspect.
+        null_ratio: Unused keyword parameter kept for parity with
+            ``is_binary_string``. Defaults to ``NULL_RATIO``.
+
+    Returns:
+        ``True`` if the file's leading chunk appears to be binary, otherwise
+        ``False``.
+
+    Examples:
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as temp:
+        ...     txt = Path(temp) / 'a.txt'
+        ...     raw = Path(temp) / 'b.bin'
+        ...     _ = txt.write_text('hello world')
+        ...     _ = raw.write_bytes(b'\\x00\\x01\\x02\\x03' * 5)
+        ...     (is_binary(txt), is_binary(raw))
+        (False, True)
     """
     log.debug('is_binary: %(filename)r', locals())
 

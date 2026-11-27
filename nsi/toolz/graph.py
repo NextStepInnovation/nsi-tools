@@ -18,16 +18,51 @@ __all__ = [
 
 @curry
 def from_edgelist(edgelist, factory=None):
-    '''Curried nx.from_edgelist
+    """Builds a NetworkX graph from an iterable of edges (curried).
 
-    '''
+    Curried wrapper around ``networkx.from_edgelist``.
+
+    Args:
+        edgelist: Iterable of ``(u, v)`` or ``(u, v, attr_dict)`` edge tuples.
+        factory: Optional NetworkX graph constructor (such as ``nx.DiGraph``)
+            passed as ``create_using``. Defaults to ``None``.
+
+    Returns:
+        A NetworkX graph populated from ``edgelist``.
+
+    Examples:
+        >>> g = pipe([(1, 2), (2, 3)], from_edgelist)
+        >>> sorted(g.edges())
+        [(1, 2), (2, 3)]
+        >>> dg = from_edgelist([(1, 2)], factory=nx.DiGraph)
+        >>> dg.is_directed()
+        True
+    """
     return nx.from_edgelist(edgelist, create_using=factory)
 
 @curry
 def bfs_tree(G, source, reverse=False, depth_limit=None):
-    '''Curried nx.tranversal.bfs_tree
+    """Builds a directed breadth-first search tree from ``source`` (curried).
 
-    '''
+    Curried wrapper around ``networkx.traversal.bfs_tree``.
+
+    Args:
+        G: Input NetworkX graph.
+        source: Starting node for breadth-first traversal.
+        reverse: If ``True``, traverses ``G`` in reverse direction (for
+            directed graphs). Defaults to ``False``.
+        depth_limit: Optional maximum traversal depth. Defaults to ``None``.
+
+    Returns:
+        A directed ``networkx.DiGraph`` representing the BFS tree rooted at
+        ``source``.
+
+    Examples:
+        >>> g = from_edgelist([(1, 2), (2, 3), (1, 3)])
+        >>> tree = bfs_tree(g, 1, depth_limit=1)
+        >>> sorted(tree.edges())
+        [(1, 2), (1, 3)]
+    """
     return nx.traversal.bfs_tree(
         G, source, reverse=reverse,
         depth_limit=depth_limit

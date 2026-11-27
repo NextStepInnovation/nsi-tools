@@ -22,21 +22,27 @@ __all__ = [
 # ----------------------------------------------------------------------
 
 def to_pyrsistent(obj):
-    '''Convert object to immutable pyrsistent objects
+    """Recursively converts mappings and sequences into ``pyrsistent`` types.
+
+    Converts mappings (``is_dict``) to ``pmap`` and sequences (``is_seq``) to
+    ``pvector``, leaving other objects unchanged.
+
+    Args:
+        obj: Arbitrary Python object to freeze recursively.
+
+    Returns:
+        Immutable ``pyrsistent`` representation of ``obj``.
 
     Examples:
-
-    >>> to_pyrsistent({'a': 1})
-    pmap({'a': 1})
-
-    >>> to_pyrsistent({'a': [1, 2, 3]})['a']
-    pvector([1, 2, 3])
-
-    >>> to_pyrsistent({'a': [1, 2, 3]})['a'][0] = 2
-    Traceback (most recent call last):
-      ...
-    TypeError: ...
-    '''
+        >>> to_pyrsistent({'a': 1})
+        pmap({'a': 1})
+        >>> to_pyrsistent({'a': [1, 2, 3]})['a']
+        pvector([1, 2, 3])
+        >>> to_pyrsistent({'a': [1, 2, 3]})['a'][0] = 2
+        Traceback (most recent call last):
+            ...
+        TypeError: ...
+    """
     # return pyrsistent.freeze(obj)
     if is_dict(obj):
         return pipe(
@@ -49,16 +55,22 @@ def to_pyrsistent(obj):
     return obj
 
 def no_pyrsistent(obj):
-    '''Convert all pyrsistent objects to Python types
+    """Recursively converts ``pyrsistent`` structures into built-in types.
 
-    pmap -> dict
-    pvector -> tuple
+    Converts mappings to ``dict``, sequences to ``tuple``, ``Path`` objects to
+    ``str``, ``pymaybe.Nothing()`` to ``None``, and string/int/float subclasses
+    to plain ``str``/``int``/``float``. Also exported as ``to_builtins``.
+
+    Args:
+        obj: Object or nested structure to thaw into built-in Python types.
+
+    Returns:
+        Converted structure composed of standard built-in Python objects.
 
     Examples:
-
-    >>> pipe(pmap({'a': pvector([1, 2, 3])}), no_pyrsistent)
-    {'a': (1, 2, 3)}
-    '''
+        >>> pipe(pmap({'a': pvector([1, 2, 3])}), no_pyrsistent)
+        {'a': (1, 2, 3)}
+    """
     # return pyrsistent.thaw(obj)
     match obj:
         case dobj if is_dict(obj):
@@ -92,18 +104,21 @@ def no_pyrsistent(obj):
 to_builtins = no_pyrsistent
 
 def freeze(func):
-    '''Ensure output of func is immutable
+    """Decorator converting ``func``'s return value via ``to_pyrsistent``.
 
-    Uses to_pyrsistent on the output of func
+    Args:
+        func: Callable whose return value should be recursively frozen.
+
+    Returns:
+        A wrapped callable returning ``to_pyrsistent(func(*a, **kw))``.
 
     Examples:
-
-    >>> @freeze
-    ... def f():
-    ...     return [1, 2, 3]
-    >>> f()
-    pvector([1, 2, 3])
-    '''
+        >>> @freeze
+        ... def f():
+        ...     return [1, 2, 3]
+        >>> f()
+        pvector([1, 2, 3])
+    """
     @functools.wraps(func)
     def return_frozen(*a, **kw):
         return pipe(func(*a, **kw), to_pyrsistent)

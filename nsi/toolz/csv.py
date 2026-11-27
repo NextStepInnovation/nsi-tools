@@ -28,9 +28,34 @@ csv.field_size_limit(2147483647//100)
 @curry
 def csv_rows_from_path(path: Union[str, Path], *, header=True,
                        columns=None, **kw):
-    '''Load CSV rows from file path
+    """Loads CSV rows from a filesystem path.
 
-    '''
+    Expands ``~`` in ``path``, opens the file for reading, and delegates to
+    ``csv_rows_from_fp``. Also exported under the alias ``csv_rows``.
+
+    Args:
+        path: Path to the CSV file.
+        header: Whether the first row of the file is a header row. Defaults to
+            ``True``.
+        columns: Optional sequence of column names. When ``header`` is
+            ``True``, overrides the parsed header row; when ``header`` is
+            ``False`` and ``columns`` is a sequence, rows are yielded as dicts
+            keyed by ``columns``. Defaults to ``None``.
+        **kw: Additional keyword arguments forwarded to ``csv.reader`` or
+            ``csv.DictReader``.
+
+    Returns:
+        A generator yielding non-empty parsed rows as ``dict`` (when ``header``
+        is ``True`` or ``columns`` is a sequence) or ``list[str]`` otherwise.
+
+    Examples:
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as tmpdir:
+        ...     p = Path(tmpdir) / 'sample.csv'
+        ...     _ = p.write_text('a,b\\n1,2\\n')
+        ...     list(csv_rows_from_path(p))
+        [{'a': '1', 'b': '2'}]
+    """
     return csv_rows_from_fp(
         Path(path).expanduser().open(), header=header,
         columns=columns, **kw
@@ -40,42 +65,80 @@ csv_rows = csv_rows_from_path
 @curry
 def csv_rows_from_content(content: Union[str, bytes], *,
                           header=True, columns=None, **kw):
-    r'''Load CSV rows from content (e.g. str or bytes)
+    r"""Loads CSV rows from an in-memory CSV string.
+
+    Wraps ``content`` in ``io.StringIO`` and delegates to
+    ``csv_rows_from_fp``.
 
     Args:
-      content (str): string content
+        content: CSV-formatted string content (must be ``str`` for
+            ``io.StringIO``).
+        header: Whether the first row of ``content`` is a header row. Defaults
+            to ``True``.
+        columns: Optional sequence of column names. Overrides the header row
+            when ``header`` is ``True``, or enables ``dict`` rows when
+            ``header`` is ``False``. Defaults to ``None``.
+        **kw: Additional keyword arguments forwarded to ``csv.reader`` or
+            ``csv.DictReader``.
+
+    Returns:
+        A generator yielding non-empty parsed rows as ``dict`` or
+        ``list[str]``.
 
     Examples:
-    
-    >>> pipe(csv_rows_from_content('c1,c2,c3\n1,2,3'), list)
-    [{'c1': '1', 'c2': '2', 'c3': '3'}]
+        >>> pipe(csv_rows_from_content('c1,c2,c3\n1,2,3'), list)
+        [{'c1': '1', 'c2': '2', 'c3': '3'}]
 
-    If header is False, then rows will be returned as lists.
-    
-    >>> pipe(csv_rows_from_content('1,2,3\n4,5,6', header=False), list)
-    [['1', '2', '3'], ['4', '5', '6']]
+        If ``header`` is ``False``, rows are returned as lists:
 
-    >>> pipe(csv_rows_from_content(
-    ...   '1,2,3', header=False, columns=['c1', 'c2', 'c3']
-    ... ), list)
-    [{'c1': '1', 'c2': '2', 'c3': '3'}]
+        >>> pipe(csv_rows_from_content('1,2,3\n4,5,6', header=False), list)
+        [['1', '2', '3'], ['4', '5', '6']]
 
-    If header is False and header row exists, the header row will be
-    interpreted as a regular row.
-    
-    >>> pipe(csv_rows_from_content('c1,c2,c3\n1,2,3', header=False), list)
-    [['c1', 'c2', 'c3'], ['1', '2', '3']]
+        >>> pipe(csv_rows_from_content(
+        ...     '1,2,3', header=False, columns=['c1', 'c2', 'c3']
+        ... ), list)
+        [{'c1': '1', 'c2': '2', 'c3': '3'}]
 
-    '''
+        If ``header`` is ``False`` and a header row exists in the data, it is
+        yielded as a regular row:
+
+        >>> pipe(csv_rows_from_content('c1,c2,c3\n1,2,3', header=False), list)
+        [['c1', 'c2', 'c3'], ['1', '2', '3']]
+    """
     return csv_rows_from_fp(
         io.StringIO(content), header=header, columns=columns, **kw
     )
 
 @curry
 def csv_rows_from_fp(rfp, *, header=True, columns=None, **reader_kw):
-    '''Load CSV rows from file-like object
+    """Yields non-empty CSV rows from a seekable text file-like object.
 
-    '''
+    Strips a leading UTF-8 BOM (``'\\ufeff'``) if present, selects either
+    ``csv.DictReader`` or ``csv.reader`` based on ``header`` and ``columns``,
+    and skips empty rows.
+
+    Args:
+        rfp: Seekable text file-like object opened for reading.
+        header: Whether the first row is a header row. If truthy, reads the
+            first row as default column names unless overridden by ``columns``.
+            Defaults to ``True``.
+        columns: Optional sequence of field names. When ``header`` is truthy,
+            overrides the header row; when ``header`` is falsy and
+            ``is_seq(columns)`` is ``True``, produces ``dict`` rows keyed by
+            ``columns``. Defaults to ``None``.
+        **reader_kw: Additional keyword arguments forwarded to
+            ``csv.DictReader`` or ``csv.reader``.
+
+    Yields:
+        Each non-empty row as a ``dict`` (when ``header`` is truthy or
+        ``columns`` is a sequence) or a ``list[str]``.
+
+    Examples:
+        >>> pipe(io.StringIO('\ufeffa,b\\n1,2\\n\\n'), csv_rows_from_fp, list)
+        [{'a': '1', 'b': '2'}]
+        >>> pipe(io.StringIO('1,2\\n'), csv_rows_from_fp(header=False), list)
+        [['1', '2']]
+    """
     utf_magic = rfp.read(1)
     if utf_magic != '\ufeff':
         rfp.seek(0)
@@ -95,84 +158,74 @@ def csv_rows_to_fp(wfp, rows: Iterable[Union[dict, Sequence[str]]], *,
                    header: bool = True,
                    columns: Union[dict, Iterable[str]] = None,
                    **writer_kw):
-    r'''Save CSV rows to file-like object
+    r"""Writes CSV rows to a writable text file-like object.
+
+    Supports rows supplied as mappings (``dict``) or indexable sequences
+    (for example, ``list`` or ``tuple``), with behavior determined by the
+    combination of ``rows`` and ``columns``:
+
+    * ``rows`` of dicts, ``columns`` is ``None``: Exhausts ``rows`` into a
+      tuple to collect and sort all dictionary keys as columns.
+    * ``rows`` of dicts, ``columns`` is a ``dict``: Treats ``columns`` as a
+      mapping from input row keys to output CSV column headers (use
+      ``collections.OrderedDict`` if explicit ordering is required).
+    * ``rows`` of dicts, ``columns`` is an ``Iterable[str]``: Writes only the
+      specified columns in the given order (all keys must exist in each row).
+    * ``rows`` of sequences, ``columns`` is ``None``: Writes rows directly via
+      ``csv.writer`` with no header.
+    * ``rows`` of sequences, ``columns`` is an ``Iterable[str]``: Maps each
+      row by position to ``columns`` and writes a header if ``header`` is
+      ``True``.
+
+    If ``rows`` is empty, logs an error and returns without writing.
 
     Args:
+        wfp: Writable text file-like object receiving the CSV output.
+        rows: Iterable of row mappings or indexable row sequences.
+        header: Whether to write a header row when column names are present.
+            Defaults to ``True``.
+        columns: Optional column specification as a key-to-header mapping or an
+            iterable of column names. Defaults to ``None``.
+        **writer_kw: Additional keyword arguments forwarded to ``csv.writer``
+            or ``csv.DictWriter`` (for dict rows or headerless sequences).
 
-      wfp (file-like): File-like object into which to write the CSV
-        content
-
-      rows (Iterable[Union[dict, Iterable]]): Row data to write to
-        CSV.
-
-        Iterable[dict], columns is None: If given as iterable of
-        dictionaries and columns is None, columns will come from keys
-        of row dictionaries. This means that __the row data will need
-        to be exhausted__ to build column list. The final column
-        sequence will be sorted.
-
-        Iterable[dict], columns is dict: If given as iterable of
-        dictionaries and columns is a dictionary, then it is assumed
-        to be a mapping from row keys to the final columns. If final
-        column ordering is important, then use a
-        collections.OrderedDict to encode the columns.
-
-        Iterable[dict], columns is Iterable[str]: If given as iterable
-        of dictionaries and columns is an iterable, then it will be
-        used as the final list of columns. It is __assumed that the
-        iterable of columns contains all necessary columns__. Only the
-        given columns will be provided in the final CSV data.
-
-        Iterable[Sequence[str]], columns is None: If given as iterable
-        of sequences and columns is None, then there will be no header
-        in the final CSV.
-
-        Iterable[Sequence[str]], columns is Iterable[str]: If given as
-        iterable of sequences and columns is an iterable, then there
-        will be a header in the final CSV if header is True.
-
-      header (bool): Should there be a header in the final CSV?
-
-      columns (Union[dict, Iterable[str]]): Columns to be used in
-        final CSV
-
-      **writer_kw: Keyword arguments to be passed to csv.writer (or
-        csv.DictWriter)
+    Returns:
+        None.
 
     Examples:
-
-    >>> import io
-    >>> from pathlib import Path
-    >>> wfp = io.StringIO()
-    >>> pipe(
-    ...     [{'a': 1, 'b': 2}, {'a': 3, 'b': 4}],
-    ...     csv_rows_to_fp(wfp),
-    ... )
-    >>> wfp.getvalue() == 'a,b\r\n1,2\r\n3,4\r\n'
-    True
-    >>> wfp = io.StringIO()
-    >>> pipe(
-    ...     [{'a': 1, 'b': 2}, {'a': 3, 'b': 4}],
-    ...     csv_rows_to_fp(wfp, columns={'b': 'B', 'a': 'A'}),
-    ... )
-    >>> assert wfp.getvalue() in {'A,B\r\n1,2\r\n3,4\r\n', 'B,A\r\n2,1\r\n4,3\r\n'}
-    >>> wfp = io.StringIO()
-    >>> pipe(
-    ...     [(1, 2), (3, 4)],
-    ...     csv_rows_to_fp(wfp, columns=['a', 'b']),
-    ... )
-    >>> assert wfp.getvalue() == 'a,b\r\n1,2\r\n3,4\r\n'
-    >>> wfp = io.StringIO()
-    >>> pipe(
-    ...     [(1, 2), (3, 4)],
-    ...     csv_rows_to_fp(wfp),
-    ... )
-    >>> assert wfp.getvalue() == '1,2\r\n3,4\r\n'
-
-    >>> wfp = io.StringIO()
-    >>> pipe([], csv_rows_to_fp(wfp))
-    >>> assert wfp.getvalue() == ''
-    '''
+        >>> wfp = io.StringIO()
+        >>> pipe(
+        ...     [{'a': 1, 'b': 2}, {'a': 3, 'b': 4}],
+        ...     csv_rows_to_fp(wfp),
+        ... )
+        >>> wfp.getvalue() == 'a,b\r\n1,2\r\n3,4\r\n'
+        True
+        >>> wfp = io.StringIO()
+        >>> pipe(
+        ...     [{'a': 1, 'b': 2}, {'a': 3, 'b': 4}],
+        ...     csv_rows_to_fp(wfp, columns={'b': 'B', 'a': 'A'}),
+        ... )
+        >>> wfp.getvalue() in {
+        ...     'A,B\r\n1,2\r\n3,4\r\n',
+        ...     'B,A\r\n2,1\r\n4,3\r\n',
+        ... }
+        True
+        >>> wfp = io.StringIO()
+        >>> pipe(
+        ...     [(1, 2), (3, 4)],
+        ...     csv_rows_to_fp(wfp, columns=['a', 'b']),
+        ... )
+        >>> wfp.getvalue() == 'a,b\r\n1,2\r\n3,4\r\n'
+        True
+        >>> wfp = io.StringIO()
+        >>> pipe([(1, 2), (3, 4)], csv_rows_to_fp(wfp))
+        >>> wfp.getvalue() == '1,2\r\n3,4\r\n'
+        True
+        >>> wfp = io.StringIO()
+        >>> pipe([], csv_rows_to_fp(wfp))
+        >>> wfp.getvalue() == ''
+        True
+    """
     
     row_iter = iter(rows)
 
@@ -242,9 +295,32 @@ def csv_rows_to_path(path: Union[str, Path],
                      header: bool = True,
                      columns: Union[dict, Iterable[str]] = None,
                      **writer_kw):
-    '''Save CSV rows to file system path
+    """Writes CSV rows to a file at ``path``.
 
-    '''
+    Expands ``~`` in ``path``, opens the file for writing, and delegates to
+    ``csv_rows_to_fp``.
+
+    Args:
+        path: Destination filesystem path.
+        rows: Iterable of row mappings or indexable row sequences.
+        header: Whether to write a header row when column names are present.
+            Defaults to ``True``.
+        columns: Optional column specification passed to ``csv_rows_to_fp``.
+            Defaults to ``None``.
+        **writer_kw: Additional keyword arguments forwarded to
+            ``csv_rows_to_fp``.
+
+    Returns:
+        None.
+
+    Examples:
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as tmpdir:
+        ...     p = Path(tmpdir) / 'out.csv'
+        ...     csv_rows_to_path(p, [{'a': 1, 'b': 2}])
+        ...     p.read_text()
+        'a,b\\n1,2\\n'
+    """
     with Path(path).expanduser().open('w') as wfp:
         return csv_rows_to_fp(
             wfp, rows, header=header, columns=columns, **writer_kw
@@ -255,9 +331,29 @@ def csv_rows_to_content(rows: Iterable[Union[dict, Sequence[str]]], *,
                         header: bool = True,
                         columns: Union[dict, Iterable[str]] = None,
                         **writer_kw):
-    '''Save CSV rows to a string
+    r"""Serializes CSV rows to an in-memory string.
 
-    '''
+    Writes ``rows`` into an ``io.StringIO`` buffer via ``csv_rows_to_fp`` and
+    returns the resulting CSV text.
+
+    Args:
+        rows: Iterable of row mappings or indexable row sequences.
+        header: Whether to write a header row when column names are present.
+            Defaults to ``True``.
+        columns: Optional column specification passed to ``csv_rows_to_fp``.
+            Defaults to ``None``.
+        **writer_kw: Additional keyword arguments forwarded to
+            ``csv_rows_to_fp``.
+
+    Returns:
+        The serialized CSV string, or ``''`` if ``rows`` is empty.
+
+    Examples:
+        >>> csv_rows_to_content([{'a': 1, 'b': 2}])
+        'a,b\r\n1,2\r\n'
+        >>> csv_rows_to_content([(1, 2)], columns=['x', 'y'], header=False)
+        '1,2\r\n'
+    """
     buf = io.StringIO()
     csv_rows_to_fp(
         buf, rows, header=header, columns=columns, **writer_kw

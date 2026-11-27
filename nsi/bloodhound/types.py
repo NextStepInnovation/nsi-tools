@@ -1,7 +1,7 @@
 import typing as T
 from pathlib import Path
 
-from ...toolz import (
+from ..toolz import (
     pipe, sort_by, filter, get, last, map,
 )
 
